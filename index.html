@@ -1772,30 +1772,43 @@ let loaded=false;
 function makeMemoryDb(){
   const cols={},subs={};
   const col=n=>cols[n]||(cols[n]=new Map());
-  try{const raw=localStorage.getItem('bp:localdb');if(raw){const o=JSON.parse(raw);for(const n in o)cols[n]=new Map(Object.entries(o[n]));}}catch(e){}
+  /* Duas abas dividem o mesmo disco: reler antes de mexer, senão a cópia velha desta aba apaga o que a outra guardou.
+     Disco vazio ou ilegível não apaga a memória. Se algo mudou, a tela toda se atualiza logo depois. */
+  let visto=null,tela=null;
+  /* duas abas gravando no mesmo instante: o que esta gravou nos últimos 0,3 s e sumiu do disco é reposto */
+  const meus=new Map();let repor=false;
+  const reler=()=>{
+    try{const raw=localStorage.getItem('bp:localdb');if(!raw||raw===visto)return;
+      const o=JSON.parse(raw);for(const n in cols)if(!o[n])cols[n].clear();for(const n in o)cols[n]=new Map(Object.entries(o[n]));visto=raw;bodies.clear();
+      for(const [k,m] of meus){if(Date.now()-m.t>300){meus.delete(k);continue;}
+        const d=col(m.n).get(m.id);if(m.d?!d||(d.updatedAt||0)<(m.d.updatedAt||0):d){if(m.d)col(m.n).set(m.id,m.d);else col(m.n).delete(m.id);repor=true;}}
+      clearTimeout(tela);tela=setTimeout(()=>{if(repor)try{persist();}catch(e){}for(const n in subs)subs[n].forEach(f=>f());},0);}catch(e){}
+  };
+  reler();
   const persist=()=>{
-    try{const o={};for(const n in cols)o[n]=Object.fromEntries(cols[n]);localStorage.setItem('bp:localdb',JSON.stringify(o));localStorage.setItem('bp:localdb:v','1');}
-    catch(e){throw {code:'quota_exceeded',message:'localStorage cheio'};}
+    try{const o={};for(const n in cols)o[n]=Object.fromEntries(cols[n]);const raw=JSON.stringify(o);localStorage.setItem('bp:localdb',raw);visto=raw;repor=false;localStorage.setItem('bp:localdb:v','1');}
+    catch(e){visto=null;repor=false;meus.clear();reler();throw {code:'quota_exceeded',message:'localStorage cheio'};} /* não coube: a memória volta ao que está no disco */
   };
   const emit=n=>{persist();(subs[n]||[]).forEach(f=>f());};
   const snap=(id,data)=>({id,exists:!!data,data:()=>data,metadata:{fromCache:false,hasPendingWrites:false}});
   const clone=d=>JSON.parse(JSON.stringify(d));
   /* v4: ganchos para a conta (S1) mandar cada mudança à nuvem */
-  const ganchos=[];const avisa=(n,id)=>{const d=col(n).get(id);ganchos.forEach(f=>{try{f(n,id,d?clone(d):null);}catch(e){}});};
+  const ganchos=[];const avisa=(n,id)=>{const d=col(n).get(id);meus.set(n+'/'+id,{n,id,d,t:Date.now()});ganchos.forEach(f=>{try{f(n,id,d?clone(d):null);}catch(e){}});};
   const docRef=(n,id)=>({id,
-    get:async()=>snap(id,col(n).get(id)),
-    set:async d=>{col(n).set(id,clone(d));emit(n);avisa(n,id);},
-    update:async d=>{const c=col(n).get(id);if(!c)throw {code:'invalid_argument',message:'missing'};col(n).set(id,Object.assign({},c,clone(d)));emit(n);avisa(n,id);},
-    delete:async()=>{col(n).delete(id);emit(n);avisa(n,id);}});
+    get:async()=>{reler();return snap(id,col(n).get(id));},
+    set:async d=>{reler();col(n).set(id,clone(d));emit(n);avisa(n,id);},
+    update:async d=>{reler();const c=col(n).get(id);if(!c)throw {code:'invalid_argument',message:'missing'};col(n).set(id,Object.assign({},c,clone(d)));emit(n);avisa(n,id);},
+    delete:async()=>{reler();col(n).delete(id);emit(n);avisa(n,id);}});
   const q=n=>{const o={orderBy:()=>o,limit:()=>o,where:()=>o,
     onSnapshot(next){const f=()=>{const docs=[...col(n)].map(([id,d])=>snap(id,d));next({docs,size:docs.length,empty:!docs.length,metadata:{fromCache:false,hasPendingWrites:false},docChanges:()=>[]});};
       (subs[n]=subs[n]||[]).push(f);setTimeout(f,0);return ()=>{subs[n]=subs[n].filter(x=>x!==f);};},
     doc:id=>docRef(n,id||(Date.now().toString(36)+Math.random().toString(36).slice(2,8)))};return o;};
   return {collection:q,doc:p=>{const s=p.split('/');return docRef(s[0],s[1]);},
     on:f=>ganchos.push(f),
-    tudo:()=>{const o={};for(const n in cols)o[n]=Object.fromEntries([...cols[n]].map(([k,v])=>[k,clone(v)]));return o;},
+    tudo:()=>{reler();const o={};for(const n in cols)o[n]=Object.fromEntries([...cols[n]].map(([k,v])=>[k,clone(v)]));return o;},
     importar:(n,id,d)=>{if(d)col(n).set(id,clone(d));else col(n).delete(id);},
-    avisar:n=>emit(n)};
+    avisar:n=>emit(n),
+    atualizar:reler};
 }
 function banner(text){const b=$('banner');b.hidden=!text;b.textContent=text||'';}
 
@@ -1811,6 +1824,8 @@ async function init(){
   if(!new URLSearchParams(location.search).has('url')&&!new URLSearchParams(location.search).has('text'))maybePorta();
   if(!(window.claude&&window.claude.use)){
     db=makeMemoryDb();mode='local';$('backup').hidden=false;
+    addEventListener('storage',e=>{if(e.key==='bp:localdb')db.atualizar();});
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)db.atualizar();}); /* o celular congela a aba e o aviso acima se perde */
   }else{
     const [d,t,s]=await Promise.all(['db','tts','sample'].map(n=>window.claude.use(n).catch(()=>null)));
     db=d;tts=t;sampler=s;mode=db?'cloud':'off';
