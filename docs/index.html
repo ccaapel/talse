@@ -573,7 +573,7 @@ h3.dia,.grupo>span,.resumo .lbl{font-family:var(--fm);font-weight:500}
 .colar summary{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer;color:var(--mut);font-size:14px;font-weight:600;list-style:none}
 .colar summary::-webkit-details-marker{display:none}
 .colar textarea{width:100%;min-height:140px;margin-top:6px}
-.f-arq{margin-top:28px}
+.f-arq{margin-top:28px;display:flex;justify-content:space-between;gap:32px}
 /* papel amassado que desdobra e mantém as dobras */
 .dobras{position:relative}
 .dobras::after{content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;opacity:.5;background:
@@ -1550,6 +1550,7 @@ const ICONS={
   check:'<circle class="d" cx="12" cy="12" r="8.5"/><path class="mv" d="M7.5 12.5l3 3 6-6.5"/>',
   undo:'<path d="M8 8.5H15a4.5 4.5 0 0 1 0 9H9"/><path class="mv" d="M8 8.5l3.5-3.5M8 8.5l3.5 3.5"/>',
   clock:'<circle class="d" cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="8"/><path class="mv" d="M12 7.5v4.7l3 1.8" style="transform-origin:12px 12px"/>',
+  lixo:'<path class="d" d="M6.500 8h11l-.9 12H7.400z"/><path class="mv" d="M4.500 7.500h15M9.500 7.500V4.500h5v3"/><path d="M6.500 7.500l.9 12.500h9.200l.9-12.500M10.200 11v5.500M13.800 11v5.500"/>',
   archive:'<path class="d" d="M5.5 9h13v10.5h-13z"/><path class="mv" d="M3.5 4.5h17v4.5h-17z"/><path d="M5.5 9v10.5h13V9M10 13h4"/>',
   phones:'<path d="M4.5 15v-3a7.5 7.5 0 0 1 15 0v3"/><path class="d" d="M4.5 14.5h3v6h-3zM16.5 14.5h3v6h-3z"/><path d="M4.5 14.5h2.5a.5.5 0 0 1 .5.5v4.5a.5.5 0 0 1-.5.5H5a.5.5 0 0 1-.5-.5zM19.5 14.5H17a.5.5 0 0 0-.5.5v4.5a.5.5 0 0 0 .5.5h2a.5.5 0 0 0 .5-.5z"/>',
   read:'<path class="d" d="M3.5 5.5h5.5a3 3 0 0 1 3 3v11a2 2 0 0 0-2-2H3.5zM20.5 5.5H15a3 3 0 0 0-3 3v11a2 2 0 0 1 2-2h6.5z"/><path d="M3.5 5.5h5.5a3 3 0 0 1 3 3v11a2 2 0 0 0-2-2H3.5z"/><path class="mv" d="M20.5 5.5H15a3 3 0 0 0-3 3v11a2 2 0 0 1 2-2h6.5z" style="transform-origin:12px 12px;--mv:rotateY(25deg)"/>',
@@ -1671,6 +1672,9 @@ const PT_EN={
   'agenda hoje':'today','algo para hoje':'something for today','hoje':'today','ontem':'yesterday','amanhã':'tomorrow','depois':'later','atrasados':'overdue','esta semana':'this week',
   'lembrar':'remind me','lembrar hoje':'remind today','lembrar quando?':'remind me when?','hoje à noite':'tonight','fim de semana':'weekend','em 1 semana':'in 1 week','em 1 mês':'in 1 month',
   'automático':'automatic','1, 7 e 30 dias':'1, 7 and 30 days','outra data':'pick a day','lembrar nessa data':'remind me that day','não lembrar':'no reminder','sem lembrete':'no reminder','sem lembrete.':'no reminder.','lembrado.':'reminded.',
+  'apagar':'delete','apagado.':'deleted.','libera espaço':'frees up space','este item foi apagado.':'this item was deleted.','armazenamento cheio. apague itens antigos.':'storage is full. delete old items.',
+  'estante vazia. use os três pontos de um item para colocar aqui.':'empty shelf. use the three dots on an item to add it here.','não salvou. tente de novo.':'not saved. try again.','não salvou. texto grande demais.':'not saved. the text is too long.',
+  'todas':'all','ler':'read','ouvir':'listen','modo':'mode',
   'arquivar':'archive','arquivados':'archived','arquivado.':'archived.','desarquivado.':'unarchived.','desfazer':'undo',
   'marcar pago':'mark paid','pago':'paid','marcar consumido':'mark consumed','marcar como consumido':'mark as consumed','voltar para a consumir':'back to to-consume','consumido.':'consumed.','voltou para a consumir.':'back to to-consume.','consumiu?':'done?',
   'pago. saiu da agenda.':'paid. removed from the calendar.','voltou para a agenda.':'back on the calendar.','pôr no calendário':'add to calendar','sem vencimento':'no due date','vence hoje':'due today',
@@ -1784,6 +1788,7 @@ function applyTema(){
 
 /* ---------- Armazenamento ---------- */
 let db=null,mode='loading',tts=null,sampler=null;
+const textoBusca=new Map(); /* texto inteiro de cada item, já sem acento; refeito quando algum texto muda */
 const items=new Map(),wants=new Map(),bodies=new Map(),shelves=new Map();
 let loaded=false;
 
@@ -1793,30 +1798,41 @@ function makeMemoryDb(){
   /* Duas abas dividem o mesmo disco: reler antes de mexer, senão a cópia velha desta aba apaga o que a outra guardou.
      Disco vazio ou ilegível não apaga a memória. Se algo mudou, a tela toda se atualiza logo depois. */
   let visto=null,tela=null;
-  /* duas abas gravando no mesmo instante: o que esta gravou nos últimos 0,3 s e sumiu do disco é reposto */
+  /* duas abas gravando no mesmo instante: o que esta gravou há menos de 1 s e sumiu do disco é reposto,
+     a não ser que conste como apagado. A nuvem só limpa essa lista depois de 1,2 s. */
   const meus=new Map();let repor=false;
   const reler=()=>{
     try{const raw=localStorage.getItem('bp:localdb');if(!raw||raw===visto)return;
-      const o=JSON.parse(raw);for(const n in cols)if(!o[n])cols[n].clear();for(const n in o)cols[n]=new Map(Object.entries(o[n]));visto=raw;bodies.clear();
-      for(const [k,m] of meus){if(Date.now()-m.t>300){meus.delete(k);continue;}
-        const d=col(m.n).get(m.id);if(m.d?!d||(d.updatedAt||0)<(m.d.updatedAt||0):d){if(m.d)col(m.n).set(m.id,m.d);else col(m.n).delete(m.id);repor=true;}}
+      const o=JSON.parse(raw);for(const n in cols)if(!o[n])cols[n].clear();for(const n in o)cols[n]=new Map(Object.entries(o[n]));visto=raw;bodies.clear();textoBusca.clear();
+      const ap=meus.size?lsGet('apagados',{}):{};
+      for(const [k,m] of meus){if(Date.now()-m.t>1000){meus.delete(k);continue;}
+        const d=col(m.n).get(m.id);if(m.d?(d?(d.updatedAt||0)<(m.d.updatedAt||0):!ap[k]):d&&ap[k]){if(m.d)col(m.n).set(m.id,m.d);else col(m.n).delete(m.id);repor=true;m.t=Date.now();}}
       clearTimeout(tela);tela=setTimeout(()=>{if(repor)try{persist();}catch(e){}for(const n in subs)subs[n].forEach(f=>f());},0);}catch(e){}
   };
   reler();
+  /* No Safari, um só caractere como … ou emoji faz a lista inteira ocupar o dobro. Gravado como \u2026, cabe o dobro de texto
+     e a leitura é igual. Cada item é convertido uma vez só: os registros nunca mudam, são trocados. */
+  const prontos=new WeakMap();
+  const compacto=d=>{
+    let v=prontos.get(d);if(v)return v;const t=JSON.stringify(d);v='';
+    for(let i=0;i<t.length;i+=8192){const c=[];for(let j=i,f=Math.min(t.length,i+8192);j<f;j++){const x=t.charCodeAt(j);if(x<256)c.push(x);else for(const y of '\\u'+x.toString(16).padStart(4,'0'))c.push(y.charCodeAt(0));}v+=String.fromCharCode.apply(null,c);}
+    if(d&&typeof d==='object')prontos.set(d,v);return v;};
   const persist=()=>{
-    try{const o={};for(const n in cols)o[n]=Object.fromEntries(cols[n]);const raw=JSON.stringify(o);localStorage.setItem('bp:localdb',raw);visto=raw;repor=false;localStorage.setItem('bp:localdb:v','1');}
+    try{const raw='{'+Object.keys(cols).map(n=>compacto([n]).slice(1,-1)+':{'+[...cols[n]].map(([k,d])=>compacto([k]).slice(1,-1)+':'+compacto(d)).join(',')+'}').join(',')+'}';localStorage.setItem('bp:localdb',raw);visto=raw;repor=false;localStorage.setItem('bp:localdb:v','1');}
     catch(e){visto=null;repor=false;meus.clear();reler();throw {code:'quota_exceeded',message:'localStorage cheio'};} /* não coube: a memória volta ao que está no disco */
   };
-  const emit=n=>{persist();(subs[n]||[]).forEach(f=>f());};
+  const emit=n=>{if(n==='bodies')textoBusca.clear();persist();(subs[n]||[]).forEach(f=>f());};
   const snap=(id,data)=>({id,exists:!!data,data:()=>data,metadata:{fromCache:false,hasPendingWrites:false}});
   const clone=d=>JSON.parse(JSON.stringify(d));
   /* v4: ganchos para a conta (S1) mandar cada mudança à nuvem */
-  const ganchos=[];const avisa=(n,id)=>{const d=col(n).get(id);meus.set(n+'/'+id,{n,id,d,t:Date.now()});ganchos.forEach(f=>{try{f(n,id,d?clone(d):null);}catch(e){}});};
+  const ganchos=[];const avisa=(n,id)=>{const d=col(n).get(id);meus.set(n+'/'+id,{n,id,d,t:Date.now()});
+    /* lembra o que foi apagado até a nuvem saber; sem isso, apagar sem internet e fechar o app trazia o item de volta */
+    const ap=lsGet('apagados',{}),k=n+'/'+id;if(!d){ap[k]=Date.now();lsSet('apagados',ap);}else if(ap[k]){delete ap[k];lsSet('apagados',ap);}ganchos.forEach(f=>{try{f(n,id,d?clone(d):null);}catch(e){}});};
   const docRef=(n,id)=>({id,
     get:async()=>{reler();return snap(id,col(n).get(id));},
     set:async d=>{reler();col(n).set(id,clone(d));emit(n);avisa(n,id);},
     update:async d=>{reler();const c=col(n).get(id);if(!c)throw {code:'invalid_argument',message:'missing'};col(n).set(id,Object.assign({},c,clone(d)));emit(n);avisa(n,id);},
-    delete:async()=>{reler();col(n).delete(id);emit(n);avisa(n,id);}});
+    delete:async()=>{reler();const ap=lsGet('apagados',{});ap[n+'/'+id]=Date.now();lsSet('apagados',ap);col(n).delete(id);emit(n);avisa(n,id);}});
   const q=n=>{const o={orderBy:()=>o,limit:()=>o,where:()=>o,
     onSnapshot(next){const f=()=>{const docs=[...col(n)].map(([id,d])=>snap(id,d));next({docs,size:docs.length,empty:!docs.length,metadata:{fromCache:false,hasPendingWrites:false},docChanges:()=>[]});};
       (subs[n]=subs[n]||[]).push(f);setTimeout(f,0);return ()=>{subs[n]=subs[n].filter(x=>x!==f);};},
@@ -1826,6 +1842,8 @@ function makeMemoryDb(){
     tudo:()=>{reler();const o={};for(const n in cols)o[n]=Object.fromEntries([...cols[n]].map(([k,v])=>[k,clone(v)]));return o;},
     importar:(n,id,d)=>{if(d)col(n).set(id,clone(d));else col(n).delete(id);},
     avisar:n=>emit(n),
+    texto:it=>Array.from({length:it.parts||0},(_,i)=>(col('bodies').get(it.id+'_'+i)||{}).text||'').join(''),
+    partes:id=>[...col('bodies').keys()].filter(k=>k.startsWith(id+'_')&&/^\d+$/.test(k.slice(id.length+1))),
     atualizar:reler};
 }
 function banner(text){const b=$('banner');b.hidden=!text;b.textContent=text||'';}
@@ -1898,7 +1916,7 @@ function subscribe(){
 const shelfList=()=>[...shelves.values()].sort((a,b)=>(a.order||0)-(b.order||0)||(a.createdAt||0)-(b.createdAt||0));
 
 function errMsg(e){const c=e&&e.code;
-  if(c==='quota_exceeded')return 'armazenamento cheio. arquive itens antigos.';
+  if(c==='quota_exceeded')return 'armazenamento cheio. apague itens antigos.';
   if(c==='invalid_argument')return 'não salvou. texto grande demais.';
   if(c==='unavailable'||c==='resource_exhausted')return 'sem conexão. tente de novo.';
   if(c==='revoked'||c==='not_granted')return 'recarregue a página.';
@@ -1924,8 +1942,29 @@ async function withRetry(fn){try{return await fn();}catch(e){if(e&&e.code==='una
 async function writeBody(id,text){
   const parts=Math.ceil(text.length/PART);
   for(let i=0;i<parts;i++)await withRetry(()=>db.collection('bodies').doc(id+'_'+i).set({text:text.slice(i*PART,(i+1)*PART)}));
+  if(db.partes)for(const k of db.partes(id))if(+k.slice(id.length+1)>=parts)await db.collection('bodies').doc(k).delete(); /* texto encurtou: tira as sobras */
   bodies.set(id,text);
   return parts;
+}
+const partesDe=id=>db.partes?db.partes(id):Array.from({length:(items.get(id)||{}).parts||0},(_,i)=>id+'_'+i);
+/* apagar de verdade: tira o item e o texto do aparelho (e da conta). Desfazer regrava os dois. */
+async function apagarItem(id){
+  if(!items.has(id)||!db)return;tapFeedback('tap');
+  fecharFolha();if(current===id)closeSheet();
+  if(P.itemId===id){stopPlayer(true);P.itemId=null;updatePlayerUI();}
+  const B=db.collection('bodies'),I=db.collection('items');
+  try{
+    if(queues['items/'+id])await queues['items/'+id].promise.catch(()=>{});
+    const velho=(await I.doc(id).get()).data();if(!velho)return;
+    const textos=await Promise.all(partesDe(id).map(async k=>[k,(await B.doc(k).get()).data()]));
+    await withRetry(()=>I.doc(id).delete());items.delete(id);bodies.delete(id);
+    for(const [k] of textos)await withRetry(()=>B.doc(k).delete());
+    renderAll();
+    toast('apagado.',async()=>{
+      try{for(const [k,d] of textos)if(d)await withRetry(()=>B.doc(k).set(d));await withRetry(()=>I.doc(id).set(Object.assign({},velho,{updatedAt:Date.now()})));renderAll();}
+      catch(e){for(const [k] of textos)await B.doc(k).delete().catch(()=>{});toast(errMsg(e));}
+    },null,8000);
+  }catch(e){toast(errMsg(e));renderAll();}
 }
 async function loadBody(it){
   if(bodies.has(it.id))return bodies.get(it.id);
@@ -2027,9 +2066,11 @@ async function saveText(raw,o){
   const safeUrl=safeHttpUrl(d.url);
   const type=o.type||d.type;const now=Date.now();const day=dayKey();
   const ref=db.collection('items').doc();
+  try{
   const parts=d.body?await writeBody(ref.id,d.body):0;
   const extra=d.pag?{pag:Object.assign({pago:false},d.pag),due:d.pag.venc||addDays(day,1),manual:true}:{due:addDays(day,OFFSETS[0])};
   await withRetry(()=>ref.set(Object.assign({title:d.title,type,url:safeUrl||null,excerpt:excerptOf(d.body),words:wordCount(d.body),parts,note:'',createdAt:now,updatedAt:now,day,step:0,archived:false,done:false,titleAuto:!d.keepTitle,shelves:o.shelf?[o.shelf]:[]},extra)));
+  }catch(e){for(const k of partesDe(ref.id))await db.collection('bodies').doc(k).delete().catch(()=>{});bodies.delete(ref.id);throw e;}
   tapFeedback('ok');
   if(safeUrl&&!d.body&&!d.keepTitle)fetchTitle(ref.id,safeUrl);
   if(!o.quiet)envelope(d.title,type);
@@ -2277,7 +2318,7 @@ function renderLib(){
   let list=[...items.values()].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
   list=libFilter==='arquivados'?list.filter(i=>i.archived):list.filter(i=>!i.archived&&(libFilter==='todos'||i.type===libFilter));
   if(libShelf!=='todas')list=list.filter(i=>(i.shelves||[]).includes(libShelf));
-  if(q){const terms=q.split(/\s+/);list=list.filter(i=>{const s=i.summary||{};const hay=norm([i.title,i.excerpt,i.note,i.url,s.tese,(s.pontos||[]).join(' '),(TYPE[i.type]||{}).label,(i.shelves||[]).map(id=>(shelves.get(id)||{}).name).join(' ')].join(' '));return terms.every(t=>hay.includes(t));});}
+  if(q){const terms=q.split(/\s+/);list=list.filter(i=>{const s=i.summary||{};if(db&&db.texto&&i.parts&&!textoBusca.has(i.id))textoBusca.set(i.id,norm(db.texto(i)));const hay=(textoBusca.get(i.id)||'')+' '+norm([i.title,i.excerpt,i.note,i.url,s.tese,(s.pontos||[]).join(' '),(TYPE[i.type]||{}).label,(i.shelves||[]).map(id=>(shelves.get(id)||{}).name).join(' ')].join(' '));return terms.every(t=>hay.includes(t));});}
   const shown=list.slice(0,libLimit);
   let h;
   if(!shown.length)h='<p class="empty">'+(q?'nada encontrado.':libShelf!=='todas'?'estante vazia. use os três pontos de um item para colocar aqui.':'vazio.')+'</p>';
@@ -2364,6 +2405,7 @@ function abrirMenu(id){
       (extUrl?'<a class="opcao" href="'+esc(extUrl)+'" target="_blank" rel="noopener noreferrer">'+icon('external')+'<b>fonte</b><small>'+esc(hostOf(extUrl))+'</small></a>':'')+
       '<button class="opcao" type="button" data-shareid="'+esc(id)+'">'+icon('share')+'<b>compartilhar</b><small>enviar para alguém</small></button>'+
       '<button class="opcao" type="button" data-arquiva="'+esc(id)+'">'+icon('archive')+'<b>'+(it.archived?'desarquivar':'arquivar')+'</b><small>'+(it.archived?'volta à estante':'guarda no porão')+'</small></button>'+
+      '<button class="opcao" type="button" data-apagaitem="'+esc(id)+'">'+icon('lixo')+'<b>apagar</b><small>libera espaço</small></button>'+
     '</div>',id);
 }
 async function novaEstante(name,poeEm){
@@ -2681,7 +2723,7 @@ function openItem(id,startMode){
       '<div id="pane-escrever" class="pane-pad" hidden><label class="field"><span>sua nota</span><textarea id="d-note" placeholder="o que você achou" style="min-height:120px">'+esc(it.note||'')+'</textarea></label><p class="state" id="note-state"></p></div>'+
       '<div id="pane-ler"><div id="d-text"></div></div>'+
       '<div id="pane-ouvir" hidden></div>'+
-      '<div class="f-arq"><button class="linkbtn" type="button" data-archive><span id="arch-l"></span></button></div>'+
+      '<div class="f-arq"><button class="linkbtn" type="button" data-archive><span id="arch-l"></span></button><button class="linkbtn" type="button" data-apagaitem="'+esc(it.id)+'">apagar</button></div>'+
     '</div>';
   $('sheet').hidden=false;document.body.style.overflow='hidden';
   growTitle();refreshSheetMeta();renderLer();
@@ -2698,6 +2740,7 @@ $('sheet').addEventListener('scroll',()=>{
 
 function growTitle(){const el=$('d-title');if(!el)return;el.style.height='auto';el.style.height=el.scrollHeight+'px';}
 function refreshSheetMeta(){
+  if(loaded&&current&&!items.has(current)&&!$('sheet').hidden){clearTimeout(noteTimer);noteTimer=null;closeSheet();toast('este item foi apagado.');return;} /* apagado em outra aba ou aparelho */
   const it=items.get(current);if(!it||$('sheet').hidden)return;
   const today=dayKey();
   $('d-when').textContent=fmtDay(it.day,today)+(it.words?' · '+mins(it.words)+' min':'');
@@ -3075,12 +3118,12 @@ function shareItem(it){
 
 /* ---------- Eventos ---------- */
 let toastTimer=null;
-function toast(msg,actionFn,actionLabel){
+function toast(msg,actionFn,actionLabel,ms){
   /* v6: nada aparece por cima da abertura; o aviso espera ela terminar */
-  if(document.body.classList.contains('ab-esconde')){setTimeout(()=>toast(msg,actionFn,actionLabel),400);return;}
+  if(document.body.classList.contains('ab-esconde')){setTimeout(()=>toast(msg,actionFn,actionLabel,ms),400);return;}
   const t=$('toast');
   t.innerHTML='<span>'+esc(msg)+'</span>'+(actionFn?'<button type="button" id="toast-undo">'+esc(actionLabel||'desfazer')+'</button>':'');
-  t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true;},actionFn?4800:2400);
+  t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true;},ms||(actionFn?4800:2400));
   if(actionFn)$('toast-undo').onclick=()=>{t.hidden=true;actionFn();};
 }
 
@@ -3129,6 +3172,7 @@ document.addEventListener('click',e=>{
     const tinha=all().filter(i=>(i.shelves||[]).includes(id)).map(i=>i.id);
     db.collection('shelves').doc(id).delete().then(()=>{tinha.forEach(iid=>{const it=items.get(iid);if(it)patch(iid,{shelves:(it.shelves||[]).filter(x=>x!==id)});});renderAll();toast('estante '+s.name+' apagada. os itens continuam na biblioteca.');}).catch(err=>toast(errMsg(err)));return;}
   if(ds.shareid){shareItem(items.get(ds.shareid));return;}
+  if(ds.apagaitem){apagarItem(ds.apagaitem);return;}
   if(ds.arquiva){const id=ds.arquiva;const a=!items.get(id).archived;tapFeedback('tap');patch(id,{archived:a});fecharFolha();if(current===id)closeSheet();renderAll();toast(a?'arquivado.':'desarquivado.',()=>{patch(id,{archived:!a});renderAll();});return;}
   if(ds.done&&'fecha' in ds){fecharFolha();toggleDone(ds.done);return;}
   if(el.id==='cap-save-open'){saveCapture(true);return;}
@@ -3513,16 +3557,18 @@ window.Conta=(()=>{
     if(!user||!fila.size||!sb)return;
     const rows=[...fila.values()].map(x=>({user_id:user.id,col:x.n,id:x.id,data:x.d||{},updated_at:quando(x.d)||Date.now(),deleted:!x.d}));fila.clear();
     for(let i=0;i<rows.length;i+=200){const parte=rows.slice(i,i+200);const {error}=await sb.from('itens').upsert(parte,{onConflict:'user_id,col,id'});
-      if(error){parte.forEach(r=>fila.set(r.col+'/'+r.id,{n:r.col,id:r.id,d:r.deleted?null:r.data}));clearTimeout(timer);timer=setTimeout(enviar,8000);return;}}
+      if(error){parte.forEach(r=>fila.set(r.col+'/'+r.id,{n:r.col,id:r.id,d:r.deleted?null:r.data}));clearTimeout(timer);timer=setTimeout(enviar,8000);return;}
+      const ap=lsGet('apagados',{});let foi=false;parte.forEach(r=>{const k=r.col+'/'+r.id;if(r.deleted&&ap[k]<=r.updated_at){delete ap[k];foi=true;}});if(foi)lsSet('apagados',ap);}
     ultimaSync=Date.now();renderConta();
   }
   async function sincronizar(){
     if(!user||sincronizando||!sb)return;sincronizando=true;renderConta();
     try{
       const remoto=[];for(let de=0;;de+=1000){const {data,error}=await sb.from('itens').select('col,id,data,updated_at,deleted').order('col').order('id').range(de,de+999);if(error)throw error;remoto.push(...data);if(data.length<1000)break;}
-      const local=db.tudo();const vistos=new Set();const mudou=new Set();
+      const local=db.tudo();const apagados=lsGet('apagados',{});const vistos=new Set();const mudou=new Set();
       for(const r of remoto){if(!ALLOWED_COLS.has(r.col))continue;const k=r.col+'/'+r.id;vistos.add(k);const l=(local[r.col]||{})[r.id];
         if(r.deleted){if(l&&quando(l)<=r.updated_at){db.importar(r.col,r.id,null);mudou.add(r.col);}continue;}
+        if(!l&&apagados[k]>=r.updated_at){fila.set(k,{n:r.col,id:r.id,d:null});continue;}
         const limpo=sanitizeBackupRecord(r.col,r.data);if(!limpo)continue;
         if(!l||(r.col!=='bodies'&&r.updated_at>quando(l))){db.importar(r.col,r.id,Object.assign(r.col==='items'?{}:{},limpo,{updatedAt:r.updated_at}));mudou.add(r.col);}
         else if(r.col!=='bodies'&&quando(l)>r.updated_at)fila.set(k,{n:r.col,id:r.id,d:l});}
