@@ -16,18 +16,13 @@ const FONTS = ['geist-mono-latin.woff2'];
 fs.rmSync(path.join(out, 'fonts'), { recursive: true, force: true });
 fs.mkdirSync(path.join(out, 'fonts'), { recursive: true });
 for (const f of [...FONTS, 'OFL-GeistMono.txt']) fs.copyFileSync(path.join(root, 'fonts', f), path.join(out, 'fonts', f));
-/* Three.js local + carregador de modelos: a sala 3D abre sem internet */
 fs.rmSync(path.join(out, 'vendor'), { recursive: true, force: true });
-fs.mkdirSync(path.join(out, 'vendor', 'addons'), { recursive: true });
-for (const f of ['three.module.min.js', 'LICENSE-three.txt', 'addons/GLTFLoader.js', 'addons/BufferGeometryUtils.js']) fs.copyFileSync(path.join(root, 'vendor', f), path.join(out, 'vendor', f));
-/* Modelos 3D da Poly Haven (CC0) */
-fs.rmSync(path.join(out, 'models'), { recursive: true, force: true });
-fs.mkdirSync(path.join(out, 'models'), { recursive: true });
-const MODELS = fs.readdirSync(path.join(root, 'models')).filter(f => /\.(glb|md)$/.test(f));
-/* v9: imagens próprias (o desenho do Pedro) */
-fs.rmSync(path.join(out, 'img'), { recursive: true, force: true });fs.mkdirSync(path.join(out, 'img'), { recursive: true });
-for (const f of fs.readdirSync(path.join(root, 'img')).filter(f => /\.(webp|png|jpg)$/.test(f))) fs.copyFileSync(path.join(root, 'img', f), path.join(out, 'img', f));
-for (const f of MODELS) fs.copyFileSync(path.join(root, 'models', f), path.join(out, 'models', f));
+fs.mkdirSync(path.join(out, 'vendor'), { recursive: true });
+fs.rmSync(path.join(out, 'models'), { recursive: true, force: true }); /* a sala 3D saiu na v10 */
+/* v10: uma capa por assunto (CC0 ou domínio público, créditos junto) */
+fs.rmSync(path.join(out, 'img'), { recursive: true, force: true });
+fs.cpSync(path.join(root, 'img', 'assuntos'), path.join(out, 'img', 'assuntos'), { recursive: true });
+const CAPAS = fs.readdirSync(path.join(root, 'img', 'assuntos')).filter(f => f.endsWith('.webp')).map(f => 'img/assuntos/' + f);
 /* Supabase (conta por e-mail): cópia local fixa, nunca de CDN solta */
 const SUPA = fs.existsSync(path.join(root, 'vendor', 'supabase.js'));
 if (SUPA) for (const f of fs.readdirSync(path.join(root, 'vendor')).filter(f => /supabase/i.test(f))) fs.copyFileSync(path.join(root, 'vendor', f), path.join(out, 'vendor', f));
@@ -79,8 +74,8 @@ fs.writeFileSync(path.join(out, 'manifest.webmanifest'), JSON.stringify({
 }, null, 2));
 
 /* Service worker: abre o app mesmo sem internet (os dados já ficam no aparelho) */
-fs.writeFileSync(path.join(out, 'sw.js'), `const V = 'talse-v9c';
-const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'fonts/geist-mono-latin.woff2', 'vendor/three.module.min.js', 'vendor/addons/GLTFLoader.js', 'vendor/addons/BufferGeometryUtils.js'${SUPA ? ", 'vendor/supabase.js'" : ''}];
+fs.writeFileSync(path.join(out, 'sw.js'), `const V = 'talse-v10';
+const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'fonts/geist-mono-latin.woff2', ${CAPAS.map(c => "'" + c + "'").join(', ')}${SUPA ? ", 'vendor/supabase.js'" : ''}];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {
